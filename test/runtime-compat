@@ -111,8 +111,25 @@ fi
 
 rc=0
 
+# Package install for the quick run's bats container: 3 attempts, 5 s
+# apart, errors on stderr.  The package mirror is this run's only network
+# dependency, so a transient failure there must neither fail the run on
+# its own nor vanish into /dev/null.  Only the install is retried, never
+# the tests.  Single-quoted on purpose: the container's sh expands it.
+# shellcheck disable=SC2016
+apk_install='apk_install() {
+    for attempt in 1 2 3; do
+        apk add --quiet --no-cache "$@" && return 0
+        echo "runtime-compat: package install failed (attempt ${attempt}/3)" >&2
+        [ "${attempt}" -lt 3 ] && sleep 5
+    done
+    return 1
+}'
+
 if [[ "${QUICK}" == true ]]; then
     log "Running quick subset (tests 03-06)..."
+    # --print-output-on-failure: a failing nested test shows what its
+    # command printed, so one failed run can be diagnosed without a re-run.
     (cd "${REPO_ROOT}" && docker run --rm --interactive \
         -v "${PWD}:${PWD}" \
         -v /tmp:/tmp \
@@ -121,8 +138,8 @@ if [[ "${QUICK}" == true ]]; then
         --workdir "${PWD}" \
         --entrypoint sh \
         "bats/bats:1.13.0" \
-        -c "apk add --quiet --no-cache docker-cli >/dev/null 2>&1 \
-            && bats \
+        -c "${apk_install}; apk_install docker-cli \
+            && bats --print-output-on-failure \
                 test/03-invocation.bats \
                 test/04-env-metadata.bats \
                 test/05-partition-discovery.bats \

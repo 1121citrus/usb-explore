@@ -62,6 +62,44 @@ COMPAT="${BATS_TEST_DIRNAME}/runtime-compat"
     grep -q 'run-all' "${COMPAT}"
 }
 
+@test "runtime-compat: --quick installs packages through the retrying helper" {
+    grep -q '^apk_install=' "${COMPAT}"
+    grep -q 'apk_install docker-cli' "${COMPAT}"
+    grep -q 'bats --print-output-on-failure' "${COMPAT}"
+    run grep -c 'apk add.*>/dev/null' "${COMPAT}"
+    [[ "${output}" == "0" ]]
+}
+
+# Evaluate runtime-compat's apk_install helper under sh with apk stubbed
+# to fail its first N calls and sleep stubbed out.
+# Args: N
+_run_compat_apk_install() {
+    local helper
+    helper=$(sed -n "/^apk_install='/,/^}'\$/p" "${COMPAT}" \
+        | sed "1s/^apk_install='//; \$s/'\$//")
+    sh -c "
+        n=0
+        apk() { n=\$((n + 1)); [ \"\${n}\" -gt $1 ] && echo \"apk \$*\"; [ \"\${n}\" -gt $1 ]; }
+        sleep() { :; }
+        ${helper}
+        apk_install docker-cli
+    "
+}
+
+@test "runtime-compat: apk_install succeeds on a later attempt" {
+    run _run_compat_apk_install 2
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"attempt 2/3"* ]]
+    [[ "${output}" == *"apk add --quiet --no-cache docker-cli"* ]]
+}
+
+@test "runtime-compat: apk_install gives up after three attempts" {
+    run _run_compat_apk_install 3
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"attempt 3/3"* ]]
+    [[ "${output}" != *"attempt 4/3"* ]]
+}
+
 # ---------------------------------------------------------------------------
 # Live runtime detection (Docker must be running)
 # ---------------------------------------------------------------------------
